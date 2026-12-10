@@ -107,7 +107,60 @@ CREATE TABLE IF NOT EXISTS audit_log(
   actor TEXT,
   created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS wal_seal(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seal_no TEXT NOT NULL UNIQUE,
+  inst_code TEXT NOT NULL,
+  promo_no TEXT,
+  verify_no TEXT,
+  replay_no TEXT,
+  ckpt_no TEXT,
+  seg_no TEXT,
+  baseline_redo_lsn REAL,
+  seal_mark TEXT NOT NULL DEFAULT '升正封印',
+  state TEXT NOT NULL DEFAULT '封印中',
+  reason TEXT,
+  actor TEXT,
+  created_at TEXT,
+  sealed_at TEXT,
+  lifted_at TEXT,
+  lift_actor TEXT,
+  lift_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS wal_pin_attempt(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ckpt_no TEXT,
+  inst_code TEXT,
+  requested_lsn REAL,
+  current_lsn REAL,
+  baseline_lsn REAL,
+  decision TEXT,
+  code TEXT,
+  reason TEXT,
+  shadow_lsn REAL,
+  session_id TEXT,
+  actor TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS wal_replay_run(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_no TEXT NOT NULL UNIQUE,
+  replay_no TEXT,
+  ckpt_no TEXT,
+  inst_code TEXT,
+  from_redo_lsn REAL,
+  outcome TEXT,
+  code TEXT,
+  reason TEXT,
+  actor TEXT,
+  created_at TEXT
+);
 """
+
+# 旧库增量迁移：崩溃重放的开跑计数（只在真正开跑时 +1，被封印闸拒绝不写）。
+MIGRATIONS = [
+    ("crash_replay", "run_count", "ALTER TABLE crash_replay ADD COLUMN run_count INTEGER NOT NULL DEFAULT 0"),
+]
 
 
 def now_iso() -> str:
@@ -121,14 +174,23 @@ def data_dir() -> Path:
 def connect() -> sqlite3.Connection:
     folder = data_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(folder / "walrepro.sqlite3")
+    conn = sqlite3.connect(folder / "walrepro.sqlite3", timeout=10.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=8000")
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, column, ddl in MIGRATIONS:
+        cols = [row["name"] for row in conn.execute("PRAGMA table_info(" + table + ")").fetchall()]
+        if column not in cols:
+            conn.execute(ddl)
 
 
 def ensure_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
 
 

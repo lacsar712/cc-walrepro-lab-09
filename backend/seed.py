@@ -79,8 +79,58 @@ def seed_data() -> None:
             "INSERT INTO replay_verify(verify_no, replay_no, expect_lsn, got_lsn, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
             ["VER-02", "RPL-02", 200.0, 0.0, "未过", "seed-mismatch", "seeder", ts, ts],
         )
+        # 任务 walrepro-09 的开场局面：升正放行账册里封印已经落下，
+        # CKPT-01 的重做起点基线钉在 101（consistent.bin 首个检查点 redo_lsn）。
         conn.execute(
             "INSERT INTO wal_promote(promo_no, verify_no, signer, seal, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            ["PRM-01", "VER-01", "值班员", "未盖印", "草稿", "seed-hold", "seeder", ts, ts],
+            ["PRM-01", "VER-01", "值班员", "升正封印", "已升正", "seed-sealed-on-promote", "seeder", ts, ts],
         )
+        conn.execute(
+            "INSERT INTO wal_seal(seal_no, inst_code, promo_no, verify_no, replay_no, ckpt_no, seg_no, baseline_redo_lsn, seal_mark, state, reason, actor, created_at, sealed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ["SEAL-PRM-01-SEED", "ORD-01", "PRM-01", "VER-01", "RPL-01", "CKPT-01", "SEG-01", 101.0,
+             "升正封印", "封印中",
+             "升正放行已落印：封印在押期间，CKPT-01 重做起点不准回退到基线 LSN 101 之下",
+             "seeder", ts, ts],
+        )
+        conn.commit()
+
+
+def reconcile_opening_scene() -> None:
+    """把旧版种子库的原始 PRM-01 草稿行幂等升级为 walrepro-09 的封印开场局面。
+
+    只处理“仍是原始未盖印种子行、且库中从未发生过封印/钉起点/重放运行活动”的情况；
+    评测或值班自建过的场景一律不动，避免覆盖。
+    """
+    ensure_users()
+    ensure_db()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT id, status, seal FROM wal_promote WHERE promo_no='PRM-01'"
+        ).fetchone()
+        if row is None:
+            return
+        if str(row["status"] or "") == "已升正" and str(row["seal"] or "") not in ("未盖印", "", "NONE"):
+            return
+        if conn.execute("SELECT COUNT(*) AS c FROM wal_seal").fetchone()["c"]:
+            return
+        if conn.execute("SELECT COUNT(*) AS c FROM wal_pin_attempt").fetchone()["c"]:
+            return
+        if conn.execute("SELECT COUNT(*) AS c FROM wal_replay_run").fetchone()["c"]:
+            return
+        ts = now_iso()
+        conn.execute(
+            "UPDATE wal_promote SET status='已升正', seal='升正封印', "
+            "note=COALESCE(note,'') || ' | walrepro-09 开场对账盖印', updated_at=? WHERE id=?",
+            (ts, int(row["id"])),
+        )
+        if not conn.execute(
+            "SELECT COUNT(*) AS c FROM wal_seal WHERE seal_no='SEAL-PRM-01-SEED'"
+        ).fetchone()["c"]:
+            conn.execute(
+                "INSERT INTO wal_seal(seal_no, inst_code, promo_no, verify_no, replay_no, ckpt_no, seg_no, baseline_redo_lsn, seal_mark, state, reason, actor, created_at, sealed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ["SEAL-PRM-01-SEED", "ORD-01", "PRM-01", "VER-01", "RPL-01", "CKPT-01", "SEG-01", 101.0,
+                 "升正封印", "封印中",
+                 "旧版种子库开场对账：升正放行已落印，CKPT-01 重做起点基线冻结 LSN 101",
+                 "reconcile", ts, ts],
+            )
         conn.commit()

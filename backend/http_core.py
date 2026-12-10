@@ -9,10 +9,11 @@ from pathlib import Path
 
 from auth import ensure_users, login, user_of
 from db import ensure_db
-from seed import seed_data
+from seed import reconcile_opening_scene, seed_data
 from session_util import COOKIE, current_user, require_login, require_write
 from services.policy import policy_bundle
 from services import GATE_MOD
+from services import seal_svc
 
 FRONTEND = Path(os.environ.get("LAB_FRONTEND") or str(Path(__file__).resolve().parents[1] / "frontend"))
 
@@ -21,6 +22,10 @@ def boot() -> None:
     ensure_users()
     ensure_db()
     seed_data()
+    # 旧卷里的原始种子草稿行对账升级为“封印已落”的开场局面（幂等、只动未触碰行）。
+    reconcile_opening_scene()
+    # 把“升正主行已盖印”但还没有封印边的场景对账固化，三页同读。
+    seal_svc.sync_seals()
 
 
 def json_bytes(data, status: int = 200):
@@ -72,6 +77,14 @@ def _blobs_from_body(body: dict | None):
     if decoded.get("status") != "成功":
         return None, decoded.get("reason") or "十六进制无法解码"
     return [decoded["data"]], None
+
+
+def _denied_status(result: dict) -> int:
+    if result.get("ok"):
+        return 200
+    if result.get("code") in ("CHECKPOINT_NOT_FOUND", "REPLAY_NOT_FOUND", "PROMOTE_NOT_FOUND"):
+        return 404
+    return 400
 
 
 def handle(method: str, path: str, body: dict | None, cookies: dict, headers: dict, path_params: dict | None = None):
@@ -152,6 +165,106 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         except PermissionError:
             return json_bytes({"error": "未登录"}, 401) + (None, None, None)
         return json_bytes(gate.promote_check(str((body or {}).get("verify_no") or ""))) + (None, None, None)
+
+    # ------------------------------------------------------------------
+    # 升正封印 · 回退闸：升正放行账册 / 检查点钉 / 崩溃重放 三页同读
+    # ------------------------------------------------------------------
+    if method == "GET" and path == "/api/seal/board":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes(seal_svc.seal_board()) + (None, None, None)
+    if method == "GET" and path == "/api/seal/status":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        ref = (req.query.get("ref") or req.query.get("ckpt_no")
+               or req.query.get("replay_no") or req.query.get("promo_no") or "")
+        return json_bytes(seal_svc.seal_status(ref)) + (None, None, None)
+    if method == "GET" and path in ("/api/seal/replay-detail", "/api/replays/detail"):
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        q = req.query
+        view = seal_svc.replay_detail(
+            ref=q.get("ref") or "",
+            replay_no=q.get("replay_no") or "",
+            ckpt_no=q.get("ckpt_no") or "",
+            redo_lsn=q.get("redo_lsn") or None,
+        )
+        return json_bytes(view) + (None, None, None)
+    if method == "POST" and path in (
+        "/api/seal/pin", "/api/seal/pin-start",
+        "/api/checkpoints/pin", "/api/checkpoints/pin-start",
+    ):
+        try:
+            user = require_write(req)
+        except PermissionError as exc:
+            return json_bytes({"error": str(exc)}, 403) + (None, None, None)
+        b = body or {}
+        session_id = b.get("session_id") or (req.headers or {}).get("x-walrepro-session") or ""
+        result = seal_svc.pin_redo_start(
+            ref=b.get("ref"),
+            redo_lsn=b.get("redo_lsn", b.get("start_lsn", b.get("new_redo_lsn", b.get("value")))),
+            actor=user["username"],
+            ckpt_no=b.get("ckpt_no") or b.get("checkpoint_no"),
+            checkpoint_id=b.get("checkpoint_id") or b.get("id"),
+            inst_code=b.get("inst_code"),
+            session_id=session_id or None,
+            reason=b.get("reason") or "",
+        )
+        return json_bytes(result, _denied_status(result)) + (None, None, None)
+    if method == "POST" and path in ("/api/seal/apply", "/api/promotes/seal", "/api/promotes/apply-seal"):
+        try:
+            user = require_write(req)
+        except PermissionError as exc:
+            return json_bytes({"error": str(exc)}, 403) + (None, None, None)
+        b = body or {}
+        result = seal_svc.apply_seal(
+            ref=b.get("ref"),
+            actor=user["username"],
+            promo_no=b.get("promo_no"),
+            verify_no=b.get("verify_no"),
+            ckpt_no=b.get("ckpt_no"),
+            seal_mark=b.get("seal") or b.get("seal_mark") or seal_svc.SEAL_MARK_DEFAULT,
+            reason=b.get("reason") or "升正放行，盖印落封",
+        )
+        return json_bytes(result, _denied_status(result)) + (None, None, None)
+    if method == "POST" and path in ("/api/seal/lift", "/api/seal/release",
+                                     "/api/promotes/lift-seal", "/api/promotes/unseal"):
+        try:
+            user = require_write(req)
+        except PermissionError as exc:
+            return json_bytes({"error": str(exc)}, 403) + (None, None, None)
+        b = body or {}
+        result = seal_svc.lift_seal(
+            ref=b.get("ref"),
+            actor=user["username"],
+            seal_no=b.get("seal_no"),
+            promo_no=b.get("promo_no"),
+            inst_code=b.get("inst_code"),
+            ckpt_no=b.get("ckpt_no"),
+            reason=b.get("reason") or "热修窗口解除升正封印，允许重钉起点",
+        )
+        return json_bytes(result, 200) + (None, None, None)
+    if method == "POST" and path in ("/api/replays/run", "/api/replays/start", "/api/seal/replay-run"):
+        try:
+            user = require_write(req)
+        except PermissionError as exc:
+            return json_bytes({"error": str(exc)}, 403) + (None, None, None)
+        b = body or {}
+        result = seal_svc.start_replay(
+            ref=b.get("ref"),
+            actor=user["username"],
+            replay_no=b.get("replay_no"),
+            ckpt_no=b.get("ckpt_no"),
+            redo_lsn=b.get("redo_lsn"),
+        )
+        return json_bytes(result, _denied_status(result)) + (None, None, None)
+
     if method == "GET" and path == "/api/wal/layout":
         try:
             require_login(req)

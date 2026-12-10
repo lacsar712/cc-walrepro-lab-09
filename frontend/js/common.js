@@ -60,14 +60,14 @@ window.WR = {
         return;
       }
       box.innerHTML = "<p class=\"muted\">共 " + data.count + " 条</p><ul>" +
-        data.items.slice(0, 12).map((item) => "<li>" + this.chipForStatus(item.kind) + " " + item.ref + " · " + item.text + "</li>").join("") +
+        data.items.slice(0, 12).map((item) => "<li>" + this.chipForStatus(item.kind) + " " + this.esc(item.ref) + " · " + this.esc(item.text) + "</li>").join("") +
         "</ul>";
     }).catch((err) => { box.textContent = err.message || String(err); });
   },
   renderReadiness(el, readiness) {
     if (!el || !readiness) return;
     el.innerHTML = "<p>" + (readiness.summary_zh || "") + "</p>" + (readiness.checks || []).map((c) =>
-      '<div class="chip ' + (c.ok ? "ok" : "warn") + '">' + c.title + "：" + (c.ok ? "可继续" : "阻断") + '</div> <span class="muted">' + c.detail + "</span><br/>"
+      '<div class="chip ' + (c.ok ? "ok" : "warn") + '">' + this.esc(c.title) + "：" + (c.ok ? "可继续" : "阻断") + '</div> <span class="muted">' + this.esc(c.detail) + "</span><br/>"
     ).join("");
   },
   async get(url) {
@@ -83,7 +83,13 @@ window.WR = {
       body: JSON.stringify(body || {})
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || data.reason || ("HTTP " + r.status));
+    if (!r.ok) {
+      // 把结构化拒因挂在 error.data 上，页面可直接渲染封印拒绝载荷。
+      const err = new Error(data.error || data.reason || ("HTTP " + r.status));
+      err.status = r.status;
+      err.data = data;
+      throw err;
+    }
     return data;
   },
   async api(method, url, body) {
@@ -96,11 +102,11 @@ window.WR = {
     if (!el) return;
     if (!rows || !rows.length) { el.innerHTML = "<p class=\"muted\">暂无数据</p>"; return; }
     const keys = prefer && prefer.length ? [...new Set(prefer.concat(Object.keys(rows[0])))] : Object.keys(rows[0]);
-    el.innerHTML = "<table><thead><tr>" + keys.map((k) => "<th>" + k + "</th>").join("") + "</tr></thead><tbody>" +
+    el.innerHTML = "<table><thead><tr>" + keys.map((k) => "<th>" + this.esc(k) + "</th>").join("") + "</tr></thead><tbody>" +
       rows.map((row) => "<tr>" + keys.map((k) => {
         if (k === "status") return "<td>" + WR.chipForStatus(row[k]) + "</td>";
         const val = row[k];
-        return "<td>" + (val === undefined || val === null ? "" : val) + "</td>";
+        return "<td>" + (val === undefined || val === null ? "" : this.esc(val)) + "</td>";
       }).join("") + "</tr>").join("") + "</tbody></table>";
   },
   flash(msg, err) {
@@ -110,6 +116,65 @@ window.WR = {
     bar.classList.remove("hidden");
     bar.classList.toggle("err", !!err);
     bar.textContent = text;
+  },
+  // ------------------------------------------------------------------
+  // 升正封印三页共用的展示原语：转义 / LSN 格式化 / 互斥徽章 / 开跑灯
+  // ------------------------------------------------------------------
+  esc(value) {
+    if (value === null || value === undefined) return "";
+    return String(value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  },
+  fmtLsn(value) {
+    if (value === null || value === undefined || value === "") return "—";
+    const n = Number(value);
+    if (!Number.isFinite(n)) return this.esc(value);
+    if (Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n));
+    return String(Math.round(n * 1000) / 1000);
+  },
+  /**
+   * 封印徽 / 可回退徽互斥渲染：
+   * 只要封印在押（seal 文案非空），就只输出“升正封印”徽，绝不并写“可回退”。
+   * 入参可以是后端 badges 对象，也可以是 replay_detail 视图。
+   */
+  badgeHtml(badges) {
+    if (!badges) return "";
+    let sealText = badges.seal != null ? badges.seal : badges.seal_badge_text;
+    let rollText = badges.rollback != null ? badges.rollback : badges.rollback_badge_text;
+    if (badges.sealed && !sealText) sealText = "升正封印";
+    if (sealText) {
+      return '<span class="badge seal-badge" data-badge="seal" title="升正封印在押：重做起点不准回退">'
+        + this.esc(sealText) + "</span>";
+    }
+    if (rollText) {
+      return '<span class="badge rollback-badge" data-badge="rollback" title="封印已解除：允许重钉起点">'
+        + this.esc(rollText) + "</span>";
+    }
+    return "";
+  },
+  /** 开跑灯片段；视图字段 lamp_on / lamp_class / lamp / runnable。 */
+  lampHtml(view) {
+    const on = !!(view && (view.lamp_on === true || view.lamp_class === "on" || view.runnable === true));
+    const text = view && view.lamp ? view.lamp : (on ? "亮" : "灭");
+    return '<span class="lamp ' + (on ? "on" : "off") + '" data-lamp="' + (on ? "on" : "off") + '">'
+      + '<span class="lamp-dot"></span><span class="lamp-text">开跑灯：' + this.esc(text) + "</span></span>";
+  },
+  /** 齐套检查清单。 */
+  kitChecksHtml(checks) {
+    if (!checks || !checks.length) return "";
+    return '<div class="kit-list">' + checks.map((c) =>
+      '<span class="kit-item ' + (c.ok ? "ok" : "bad") + '" title="' + this.esc(c.detail || "") + '">'
+      + (c.ok ? "✓ " : "✕ ") + this.esc(c.name) + "</span>"
+    ).join("") + "</div>";
+  },
+  /** 把结构化封印判定渲染进一个 reason 盒（成功/拒绝两种色调）。 */
+  renderReason(box, text, kind) {
+    if (!box) return;
+    if (!text) { box.classList.add("hidden"); box.textContent = ""; box.className = "seal-reason hidden"; return; }
+    box.classList.remove("hidden");
+    box.className = "seal-reason " + (kind === "ok" ? "ok" : (kind === "deny" ? "deny" : ""));
+    box.textContent = text;
   }
 };
 WR.wireChrome();

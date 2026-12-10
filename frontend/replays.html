@@ -14,6 +14,39 @@
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+
+    <section class="card seal-card" id="replay-run-card" aria-label="崩溃重放详情与开跑灯">
+      <div class="card-head">
+        <h2>崩溃重放详情 · 开跑灯与升正封印</h2>
+        <span id="replay-seal-badge" class="badge-slot"></span>
+      </div>
+      <p class="muted">回退影子起点<b>不得当现行</b>：封印在押时把候选起点拨到基线之下，开跑灯必须保持熄灭，且不得虚报“可跑齐套”；拒绝开跑不写运行记录、重放计数不涨。</p>
+      <div class="row">
+        <label>重放号
+          <input id="detail-replay-no" value="RPL-01" />
+        </label>
+        <label>候选起点 LSN（留空＝检查点现行起点）
+          <input id="detail-redo-lsn" type="number" step="1" placeholder="例如 90 试看回退影子" />
+        </label>
+        <button type="button" id="btn-replay-detail">读详情</button>
+      </div>
+      <div class="lamp-line">
+        <span id="run-lamp" class="lamp off" data-lamp="off">
+          <span class="lamp-dot"></span><span id="run-lamp-text" class="lamp-text">开跑灯：灭</span>
+        </span>
+        <span id="replay-ready" class="chip">未读详情</span>
+        <span id="run-count-line" class="muted">开跑计数 0</span>
+      </div>
+      <div id="replay-kit"></div>
+      <div id="replay-reason" class="seal-reason hidden" role="alert"></div>
+      <div class="row" data-write-only style="margin-top:10px">
+        <button type="button" id="btn-run-replay">开跑（按详情起点）</button>
+        <span class="muted">先“读详情”确认灯亮；灯灭时开跑会被封印闸/齐套闸拒绝。</span>
+      </div>
+      <pre id="replay-detail-out" class="mono seal-out-box hidden"></pre>
+      <div id="replay-board" class="seal-strip"></div>
+    </section>
+
     <section class="card">
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
@@ -51,7 +84,7 @@
       <div class="row">
         <label style="flex:1">十六进制<textarea id="probe-hex" rows="4" placeholder="WAL1 段十六进制"></textarea></label>
       </div>
-      
+
       <button type="button" id="btn-probe">按检查点重放</button>
       <pre id="probe-out" class="mono"></pre>
     </section>

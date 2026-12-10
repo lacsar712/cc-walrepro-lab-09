@@ -14,6 +14,35 @@
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+
+    <section class="card seal-card" id="seal-pin-card" aria-label="升正封印回退闸">
+      <div class="card-head">
+        <h2>升正封印 · 检查点重做起点回退闸</h2>
+        <span id="pin-seal-badge" class="badge-slot"></span>
+      </div>
+      <p class="muted">升正放行账册的封印已经落下：封印在押期间，同一库的重做起点只许平推/前移，<b>不准回退</b>。被拒的拨小值只记为“回退影子起点”，绝不改写现行起点。</p>
+      <div class="row seal-pin-row" data-write-only>
+        <label>检查点号
+          <select id="pin-ckpt-no"></select>
+        </label>
+        <label>现行起点 LSN
+          <input id="pin-current-lsn" type="text" readonly value="—" />
+        </label>
+        <label>重钉到 LSN
+          <input id="pin-redo-lsn" type="number" step="1" placeholder="例如 90（回退会被拒）" />
+        </label>
+        <button type="button" id="btn-pin-start">重钉起点</button>
+      </div>
+      <div id="pin-seal-meta" class="seal-meta muted"></div>
+      <div id="pin-reason" class="seal-reason hidden" role="alert"></div>
+      <pre id="pin-out" class="mono seal-out-box hidden"></pre>
+      <div class="row" style="margin-top:10px">
+        <button type="button" id="btn-seal-board-refresh" class="btn-ghost">刷新封印联板</button>
+        <span id="pin-board-summary" class="seal-summary-line muted"></span>
+      </div>
+      <div id="seal-strip" class="seal-strip"></div>
+    </section>
+
     <section class="card">
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
@@ -51,7 +80,7 @@
       <div class="row">
         <label style="flex:1">十六进制<textarea id="probe-hex" rows="4" placeholder="WAL1 段十六进制"></textarea></label>
       </div>
-      
+
       <button type="button" id="btn-probe">抽出检查点</button>
       <pre id="probe-out" class="mono"></pre>
     </section>

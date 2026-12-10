@@ -14,6 +14,31 @@
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+
+    <section class="card seal-card" id="seal-ledger-card" aria-label="升正封印账册">
+      <div class="card-head">
+        <h2>升正封印账册 · 三页同印</h2>
+        <span id="seal-ledger-summary" class="seal-summary-line muted"></span>
+      </div>
+      <p class="muted">升正主行盖印后，封印边冻结同库检查点的重做起点基线；检查点钉列表与崩溃重放详情同读这一道封印。封印未解，回退一律拒绝。</p>
+      <div class="row">
+        <label>升正号
+          <input id="seal-promo-no" value="PRM-01" />
+        </label>
+        <label>封印印记
+          <input id="seal-mark-text" value="升正封印" />
+        </label>
+        <span id="seal-promo-badge" class="badge-slot"></span>
+      </div>
+      <div class="row" data-write-only style="margin-top:10px">
+        <button type="button" id="btn-apply-seal">盖印落封</button>
+        <button type="button" id="btn-lift-seal" class="btn-danger-ghost">解除封印（热修窗口）</button>
+        <button type="button" id="btn-seal-ledger-refresh" class="btn-ghost">刷新账册</button>
+      </div>
+      <div id="seal-ledger-out" class="mono seal-out-box hidden"></div>
+      <div id="seal-ledger" class="seal-table-wrap"></div>
+    </section>
+
     <section class="card">
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>

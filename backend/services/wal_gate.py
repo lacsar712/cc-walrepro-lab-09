@@ -6,6 +6,22 @@ from importlib import import_module
 from typing import Any
 
 from db import connect
+from services.seal_svc import seal_board as _seal_board
+from services.seal_svc import sync_seals as _sync_seals
+
+# 升正封印回退闸的常用入口，挂在联读门闩命名空间下，便于既有调用方直接取用。
+from services.seal_svc import (  # noqa: F401
+    apply_seal,
+    decide_pin,
+    lift_seal,
+    pin_redo_start,
+    pin_redo_start_strict,
+    pin_start,
+    replay_detail,
+    replay_readiness,
+    start_replay,
+    seal_status,
+)
 
 BUNDLE_CALLS = [
     ("instances_svc", "inst_bundle"),
@@ -51,6 +67,7 @@ def snapshot(ref: str = "") -> dict[str, Any]:
         "ref": ref,
         "pages": pages,
         "rules": rules_bundle(),
+        "seal_board": _seal_board(),
         "readiness": {"summary_zh": "预写重放链齐套概览", "checks": checks},
     }
 
@@ -79,6 +96,23 @@ def triage() -> dict[str, Any]:
             ).fetchone()["c"]
         if bad:
             items.append({"kind": "未闭合", "ref": title, "text": "有" + str(bad) + "条撕裂、截断、缺口或未过"})
+    seal_board = snap.get("seal_board") or {}
+    for edge in seal_board.get("checkpoints", []):
+        if edge.get("sealed") and edge.get("gate_code") == "SEAL_ROLLBACK_DENIED":
+            items.append({
+                "kind": "封印回退",
+                "ref": "检查点钉",
+                "text": "检查点 " + str(edge.get("ckpt_no")) + " 的重做起点处于封印回退影子状态，"
+                        + "升正封印在押，不准回退",
+            })
+    for entry in seal_board.get("seals", []):
+        if entry.get("sealed") and entry.get("consistent") is False:
+            items.append({
+                "kind": "封印账实不符",
+                "ref": "升正放行",
+                "text": "封印 " + str(entry.get("promo_no") or entry.get("seal_no"))
+                        + " 的基线与检查点现行起点不一致，回退影子起点不得当现行",
+            })
     from services.rules import all_rule_entries
     for entry in all_rule_entries():
         items.append({"kind": "规则提示", "ref": entry["slug"], "text": entry["hint"]})
@@ -104,6 +138,7 @@ def board() -> dict[str, Any]:
         "rules": rules_bundle(),
         "bundles": bundles,
         "bundle_count": len(bundles),
+        "seal_board": _seal_board(),
     }
 
 
